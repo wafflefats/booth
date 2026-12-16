@@ -401,10 +401,15 @@ $("vSync").addEventListener("input",()=>{$("oSync").textContent=$("vSync").value
 $("vSync").addEventListener("change",replay);
 
 /* ---- which mic, and a live level bar so you can see it hears you ---- */
-let micId="",meter=null;
+let micId="",meter=null,ownMic="",mics=[];
+/* the device's own mic (phone or laptop) vs a Bluetooth one: a Bluetooth mic drops the headphones to call quality */
+const OWN=/iphone|ipad|built-?in|internal|speakerphone|earpiece|bottom|macbook/i,BT=/bluetooth|airpods|buds|hands-?free|beats|headphone|headset(?! earpiece)/i,PHONE=/iPhone|iPad|Android/i.test(navigator.userAgent);
+const labelOf=id=>(mics.find(d=>d.deviceId===id)||{}).label||"";
 const micOpts=()=>{const id=$("micSel").value||micId;return {deviceId:id?{exact:id}:undefined,echoCancellation:false,noiseSuppression:false,autoGainControl:false}};
 async function listMics(){try{const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput");const sel=$("micSel");sel.textContent="";
-  ds.forEach((d,i)=>sel.append(el("option",{value:d.deviceId,textContent:d.label||("Mic "+(i+1))})));
+  mics=ds;const named=ds.some(d=>d.label);ownMic=(ds.find(d=>OWN.test(d.label)&&!BT.test(d.label))||{}).deviceId||"";
+  if(named)ds.forEach((d,i)=>sel.append(el("option",{value:d.deviceId,textContent:d.label||("Mic "+(i+1))})));
+  else if(ds.length)sel.append(el("option",{value:"",textContent:"Tap Test mic to see your mics"}));
   if(!ds.length)sel.append(el("option",{value:"",textContent:"No mic found"}));
   if(micId&&ds.some(d=>d.deviceId===micId))sel.value=micId}catch(e){}}
 function watch(c,node){const an=c.createAnalyser();an.fftSize=1024;node.connect(an);const d=new Float32Array(an.fftSize);let peak=0;
@@ -412,12 +417,19 @@ function watch(c,node){const an=c.createAnalyser();an.fftSize=1024;node.connect(
   const loop=()=>{if(meter!==m)return;an.getFloatTimeDomainData(d);let p=0;for(const v of d)p=Math.max(p,Math.abs(v));peak=Math.max(peak,p);$("lvl").style.width=Math.min(100,Math.sqrt(p)*140)+"%";requestAnimationFrame(loop)};
   requestAnimationFrame(loop);return m}
 function unwatch(){meter=null;$("lvl").style.width="0"}
+let autoMsg="";
+async function openMic(){autoMsg="";let st=await navigator.mediaDevices.getUserMedia({audio:micOpts()});await listMics();
+  const idOf=s=>{const tr=s.getAudioTracks()[0];return (tr&&tr.getSettings().deviceId)||""};let got=idOf(st);const gl=labelOf(got)||(st.getAudioTracks()[0]||{}).label||"";
+  if(!micId&&ownMic&&got!==ownMic&&!OWN.test(gl)&&(BT.test(gl)||PHONE)){st.getTracks().forEach(t=>t.stop());$("micSel").value=ownMic;
+    try{st=await navigator.mediaDevices.getUserMedia({audio:micOpts()});got=idOf(st)||ownMic;autoMsg="Switched to "+(labelOf(ownMic)||"this device's own mic")+" so your headphones keep full sound. "}
+    catch(e){$("micSel").value=got;st=await navigator.mediaDevices.getUserMedia({audio:micOpts()})}}
+  if(got&&mics.some(d=>d.deviceId===got))$("micSel").value=got;return st}
 let testSt=null;
 async function stopTest(){if(testSt){testSt.getTracks().forEach(t=>t.stop());testSt=null}unwatch();$("micTest").textContent="Test mic"}
 $("micTest").onclick=async()=>{if(testSt){const pk=meter?meter.peak:0;await stopTest();$("micNote").textContent=pk>.01?"That mic hears you. Good to record.":"That mic sent no sound. Pick another one above and test again.";return}
-  const c=ctx();await c.resume();try{testSt=await navigator.mediaDevices.getUserMedia({audio:micOpts()})}catch(e){$("micNote").textContent="The mic is blocked or busy. Allow the microphone for this page, close other apps using it, then try again.";return}
-  await listMics();const tr=testSt.getAudioTracks()[0];const got=tr&&tr.getSettings().deviceId;if(got)$("micSel").value=got;
-  watch(c,c.createMediaStreamSource(testSt));$("micTest").textContent="Stop test";$("micNote").textContent="Listening on "+(tr?tr.label:"your mic")+". Talk now."};
+  const c=ctx();await c.resume();try{testSt=await openMic()}catch(e){$("micNote").textContent="The mic is blocked or busy. Allow the microphone for this page, close other apps using it, then try again.";return}
+  const tr=testSt.getAudioTracks()[0];
+  watch(c,c.createMediaStreamSource(testSt));$("micTest").textContent="Stop test";$("micNote").textContent=autoMsg+"Listening on "+((tr&&tr.label)||"your mic")+". Talk now."};
 $("micSel").onchange=async()=>{micId=$("micSel").value;put("mic",micId);if(testSt){await stopTest();$("micTest").click()}};
 navigator.mediaDevices&&navigator.mediaDevices.addEventListener&&navigator.mediaDevices.addEventListener("devicechange",listMics);
 
@@ -427,9 +439,9 @@ process(i){const ch=i[0]&&i[0][0];if(ch&&this.on)this.port.postMessage({f:curren
 let wkReady=null;
 async function record(){
   if(!beat)return;let t=armed();if(!t)t=addTrack(true);stopAll();await stopTest();menuFor=null;const c=ctx();await c.resume();
-  let st;try{st=await navigator.mediaDevices.getUserMedia({audio:micOpts()})}
+  let st;try{st=await openMic()}
   catch(e){say("The mic is blocked or busy. Allow the microphone for this page and close other apps using it, then try again.");return}
-  listMics();const micName=(st.getAudioTracks()[0]||{}).label||"your mic";
+  const micName=(st.getAudioTracks()[0]||{}).label||"your mic";
   let wk=true;try{if(!wkReady)wkReady=c.audioWorklet.addModule(URL.createObjectURL(new Blob([WK],{type:"text/javascript"})));await wkReady}catch(e){wk=false;wkReady=null}
   /* f0 = clock time (s) of the first mic sample. Worklet: exact. Backup (page opened as a file): ScriptProcessor, within a few ms; Line-up covers the rest */
   const mic=c.createMediaStreamSource(st),chunks=[];let f0=null,node;
