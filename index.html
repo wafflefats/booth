@@ -407,7 +407,7 @@ const OWN=/iphone|ipad|built-?in|internal|speakerphone|earpiece|bottom|macbook/i
 const labelOf=id=>(mics.find(d=>d.deviceId===id)||{}).label||"";
 const micOpts=()=>{const id=$("micSel").value||micId;return {deviceId:id?{exact:id}:undefined,echoCancellation:false,noiseSuppression:false,autoGainControl:false}};
 async function listMics(){try{const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput");const sel=$("micSel");sel.textContent="";
-  mics=ds;const named=ds.some(d=>d.label);ownMic=(ds.find(d=>OWN.test(d.label)&&!BT.test(d.label))||{}).deviceId||"";
+  mics=ds;const named=ds.some(d=>d.label);ownMic=(ds.find(d=>OWN.test(d.label)&&!BT.test(d.label))||ds.find(d=>d.label&&!BT.test(d.label)&&!/^(default|communications)\b/i.test(d.label)&&d.deviceId!=="default"&&d.deviceId!=="communications")||{}).deviceId||"";
   if(named)ds.forEach((d,i)=>sel.append(el("option",{value:d.deviceId,textContent:d.label||("Mic "+(i+1))})));
   else if(ds.length)sel.append(el("option",{value:"",textContent:"Tap Test mic to see your mics"}));
   if(!ds.length)sel.append(el("option",{value:"",textContent:"No mic found"}));
