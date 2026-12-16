@@ -425,11 +425,29 @@ async function openMic(){autoMsg="";let st=await navigator.mediaDevices.getUserM
     catch(e){$("micSel").value=got;st=await navigator.mediaDevices.getUserMedia({audio:micOpts()})}}
   if(got&&mics.some(d=>d.deviceId===got))$("micSel").value=got;return st}
 let testSt=null;
-async function stopTest(){if(testSt){testSt.getTracks().forEach(t=>t.stop());testSt=null}unwatch();$("micTest").textContent="Test mic"}
-$("micTest").onclick=async()=>{if(testSt){const pk=meter?meter.peak:0;await stopTest();$("micNote").textContent=pk>.01?"That mic hears you. Good to record.":"That mic sent no sound. Pick another one above and test again.";return}
-  const c=ctx();await c.resume();try{testSt=await openMic()}catch(e){$("micNote").textContent="The mic is blocked or busy. Allow the microphone for this page, close other apps using it, then try again.";return}
+/* a test that hears nothing listens on the other mics too and moves to the one that hears him: the device's own first, a Bluetooth mic only if nothing else does */
+let scan=null,allSilent=false;
+const MAC=/Mac/i.test(navigator.userAgent),NOSOUND="No mic on this computer is sending sound. "+(MAC?"On the Mac: System Settings, Privacy & Security, Microphone: switch on your browser, then quit and reopen it. Then System Settings, Sound, Input: pick the mic and check its bar moves when you talk.":"On Windows: Settings, Privacy & security, Microphone: switch on microphone access and \"Let desktop apps access your microphone\". Then Settings, System, Sound, Input: pick the mic and check its bar moves when you talk.");
+function stopScan(){if(!scan)return;clearInterval(scan.iv);scan.others.forEach(o=>o.st.getTracks().forEach(t=>t.stop()));scan=null}
+async function openOthers(c,curId,bt){const out=[];for(const d of mics){if(d.deviceId===curId||!d.label||d.deviceId==="default"||d.deviceId==="communications"||BT.test(d.label)!==bt)continue;
+  try{const st=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:d.deviceId},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});const an=c.createAnalyser();an.fftSize=1024;c.createMediaStreamSource(st).connect(an);out.push({d,st,an,peak:0,bt})}catch(e){}}return out}
+async function startScan(c,curId){stopScan();const me={iv:0,others:[]};scan=me;const t0=performance.now(),buf=new Float32Array(1024);let btTried=false,busy=false;
+  me.others=await openOthers(c,curId,false);if(scan!==me){me.others.forEach(o=>o.st.getTracks().forEach(t=>t.stop()));return}
+  me.iv=setInterval(async()=>{if(scan!==me||busy)return;if(!testSt||(meter&&meter.peak>.01)){stopScan();return}
+    for(const o of me.others){o.an.getFloatTimeDomainData(buf);let pk=0;for(const v of buf)pk=Math.max(pk,Math.abs(v));o.peak=Math.max(o.peak,pk)}
+    const el=performance.now()-t0;if(el<2500)return;
+    const best=me.others.filter(o=>o.peak>.02).sort((a,b)=>(a.bt-b.bt)||(b.peak-a.peak))[0];
+    if(best){busy=true;const id=best.d.deviceId,nm=best.d.label,bt=best.bt;await stopTest();micId=id;put("mic",micId);$("micSel").value=id;
+      await startTest("Switched to "+nm+": it's the mic that hears you. "+(bt?"It's a Bluetooth mic, so the sound will be call quality. ":""));return}
+    if(el>4500&&!btTried){btTried=true;busy=true;const more=await openOthers(c,curId,true);busy=false;if(scan===me)me.others.push(...more);else more.forEach(o=>o.st.getTracks().forEach(t=>t.stop()));return}
+    if(el>9000){stopScan();allSilent=true;$("micNote").textContent=NOSOUND}},300)}
+async function stopTest(){stopScan();if(testSt){testSt.getTracks().forEach(t=>t.stop());testSt=null}unwatch();$("micTest").textContent="Test mic"}
+async function startTest(pre){const c=ctx();await c.resume();try{testSt=await openMic()}catch(e){$("micNote").textContent="The mic is blocked or busy. Allow the microphone for this page, close other apps using it, then try again.";return}
   const tr=testSt.getAudioTracks()[0];
-  watch(c,c.createMediaStreamSource(testSt));$("micTest").textContent="Stop test";$("micNote").textContent=autoMsg+"Listening on "+((tr&&tr.label)||"your mic")+". Talk now."};
+  watch(c,c.createMediaStreamSource(testSt));$("micTest").textContent="Stop test";$("micNote").textContent=(pre||"")+autoMsg+"Listening on "+((tr&&tr.label)||"your mic")+". Talk now.";
+  startScan(c,(tr&&tr.getSettings().deviceId)||"")}
+$("micTest").onclick=async()=>{if(testSt){const pk=meter?meter.peak:0;await stopTest();$("micNote").textContent=pk>.01?"That mic hears you. Good to record.":(allSilent?NOSOUND:"That mic sent no sound. Pick another one above and test again.");return}
+  allSilent=false;await startTest("")};
 $("micSel").onchange=async()=>{micId=$("micSel").value;put("mic",micId);if(testSt){await stopTest();$("micTest").click()}};
 navigator.mediaDevices&&navigator.mediaDevices.addEventListener&&navigator.mediaDevices.addEventListener("devicechange",listMics);
 
